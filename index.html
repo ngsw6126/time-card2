@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>シンプル タイムカード</title>
+    <style>
+        :root {
+            --primary-color: #3498db;
+            --success-color: #2ecc71;
+            --warning-color: #f1c40f;
+            --danger-color: #e74c3c;
+            --bg-color: #f4f7f6;
+            --card-bg: #ffffff;
+        }
+
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: var(--bg-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            color: #333;
+        }
+
+        .container {
+            background-color: var(--card-bg);
+            width: 100%;
+            max-width: 500px;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        h1 { margin: 0; font-size: 1.5rem; color: #555; }
+
+        #clock {
+            font-size: 3rem;
+            font-weight: bold;
+            margin: 10px 0;
+            color: var(--primary-color);
+            font-variant-numeric: tabular-nums; /* 数字の幅を等しくする */
+        }
+
+        #currentStatus {
+            font-size: 1.2rem;
+            font-weight: bold;
+            padding: 5px 15px;
+            border-radius: 20px;
+            background-color: #eee;
+            display: inline-block;
+        }
+
+        /* 状態別の色 */
+        .status-working { color: var(--success-color); background-color: #e8f8f0 !important; }
+        .status-break { color: var(--warning-color); background-color: #fef9e7 !important; }
+        .status-stopped { color: #7f8c8d; }
+
+        .controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin-bottom: 2rem;
+        }
+
+        button {
+            border: none;
+            padding: 15px;
+            font-size: 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: opacity 0.2s, transform 0.1s;
+        }
+
+        button:active { transform: scale(0.98); }
+        button:disabled {
+            background-color: #ddd;
+            color: #aaa;
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+
+        #btnIn { background-color: var(--success-color); color: white; }
+        #btnOut { background-color: var(--danger-color); color: white; }
+        #btnBreakStart { background-color: var(--warning-color); color: #333; }
+        #btnBreakEnd { background-color: var(--primary-color); color: white; }
+
+        .log-section {
+            border-top: 2px solid #eee;
+            padding-top: 1rem;
+        }
+
+        .log-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        #btnDownload {
+            padding: 5px 10px;
+            font-size: 0.8rem;
+            background-color: #7f8c8d;
+            color: white;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+
+        th, td {
+            padding: 10px;
+            text-align: left;
+            border-bottom: 1px solid #eee;
+        }
+
+        th { color: #888; font-weight: normal; }
+        
+        .type-badge {
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>タイムカード</h1>
+        <div id="clock">00:00:00</div>
+        <div id="currentStatus" class="status-stopped">未出勤</div>
+    </header>
+
+    <div class="controls">
+        <button id="btnIn" onclick="recordTime('出勤')">出勤</button>
+        <button id="btnOut" onclick="recordTime('退勤')" disabled>退勤</button>
+        <button id="btnBreakStart" onclick="recordTime('休憩開始')" disabled>休憩開始</button>
+        <button id="btnBreakEnd" onclick="recordTime('休憩終了')" disabled>休憩終了</button>
+    </div>
+
+    <div class="log-section">
+        <div class="log-header">
+            <h3>打刻履歴</h3>
+            <button id="btnDownload" onclick="downloadCSV()">CSV出力</button>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>日時</th>
+                    <th>種別</th>
+                </tr>
+            </thead>
+            <tbody id="logTableBody">
+                </tbody>
+        </table>
+        <div style="text-align: right; margin-top: 10px;">
+            <small><a href="#" onclick="clearData()" style="color: #ccc;">履歴をクリア</a></small>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 状態管理用変数
+    let logs = JSON.parse(localStorage.getItem('timeCardLogs')) || [];
+    let currentStatus = localStorage.getItem('currentStatus') || 'stopped'; // stopped, working, break
+
+    // DOM要素の取得
+    const clockEl = document.getElementById('clock');
+    const statusEl = document.getElementById('currentStatus');
+    const tableBody = document.getElementById('logTableBody');
+    const btns = {
+        in: document.getElementById('btnIn'),
+        out: document.getElementById('btnOut'),
+        breakStart: document.getElementById('btnBreakStart'),
+        breakEnd: document.getElementById('btnBreakEnd')
+    };
+
+    // 初期化処理
+    function init() {
+        updateClock();
+        setInterval(updateClock, 1000);
+        renderLogs();
+        updateUIState();
+    }
+
+    // 時計の更新
+    function updateClock() {
+        const now = new Date();
+        clockEl.textContent = now.toLocaleTimeString('ja-JP');
+    }
+
+    // 打刻処理
+    function recordTime(type) {
+        const now = new Date();
+        const timestamp = now.toLocaleString('ja-JP');
+        
+        // ログに追加
+        const newLog = { date: timestamp, type: type };
+        logs.unshift(newLog); // 先頭に追加
+        localStorage.setItem('timeCardLogs', JSON.stringify(logs));
+
+        // ステータスの変更ロジック
+        if (type === '出勤' || type === '休憩終了') {
+            currentStatus = 'working';
+        } else if (type === '休憩開始') {
+            currentStatus = 'break';
+        } else if (type === '退勤') {
+            currentStatus = 'stopped';
+        }
+        localStorage.setItem('currentStatus', currentStatus);
+
+        renderLogs();
+        updateUIState();
+    }
+
+    // UI（ボタンとステータス表示）の更新
+    function updateUIState() {
+        // 全ボタンを一旦リセット
+        btns.in.disabled = true;
+        btns.out.disabled = true;
+        btns.breakStart.disabled = true;
+        btns.breakEnd.disabled = true;
+
+        statusEl.className = ''; // クラスリセット
+
+        switch (currentStatus) {
+            case 'stopped':
+                statusEl.textContent = "未出勤";
+                statusEl.classList.add('status-stopped');
+                btns.in.disabled = false;
+                break;
+            case 'working':
+                statusEl.textContent = "勤務中";
+                statusEl.classList.add('status-working');
+                btns.out.disabled = false;
+                btns.breakStart.disabled = false;
+                break;
+            case 'break':
+                statusEl.textContent = "休憩中";
+                statusEl.classList.add('status-break');
+                btns.breakEnd.disabled = false;
+                break;
+        }
+    }
+
+    // 履歴テーブルの描画
+    function renderLogs() {
+        tableBody.innerHTML = '';
+        logs.forEach(log => {
+            const row = document.createElement('tr');
+            
+            // 色分け用のクラス決定
+            let color = '#333';
+            if(log.type === '出勤') color = 'var(--success-color)';
+            if(log.type === '退勤') color = 'var(--danger-color)';
+            
+            row.innerHTML = `
+                <td>${log.date}</td>
+                <td><span class="type-badge" style="color:${color}; border: 1px solid ${color}">${log.type}</span></td>
+            `;
+            tableBody.appendChild(row);
+        });
+    }
+
+    // CSVダウンロード機能
+    function downloadCSV() {
+        if (logs.length === 0) {
+            alert("データがありません");
+            return;
+        }
+        let csvContent = "data:text/csv;charset=utf-8,日時,種別\n";
+        logs.forEach(log => {
+            csvContent += `${log.date},${log.type}\n`;
+        });
+        
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", "timecard_log.csv");
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    // データクリア機能（デバッグ用）
+    function clearData() {
+        if(confirm('本当に履歴をすべて消去しますか？')) {
+            localStorage.removeItem('timeCardLogs');
+            localStorage.setItem('currentStatus', 'stopped');
+            logs = [];
+            currentStatus = 'stopped';
+            renderLogs();
+            updateUIState();
+        }
+    }
+
+    // アプリ起動
+    init();
+
+</script>
+
+</body>
+</html>
